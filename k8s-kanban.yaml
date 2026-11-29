@@ -1,0 +1,222 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: unir-apps
+  labels:
+    app.kubernetes.io/part-of: unir-apps
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kanban-secrets
+  namespace: unir-apps
+type: Opaque
+stringData:
+  MONGO_ROOT_USERNAME: contenedores_admin
+  MONGO_ROOT_PASSWORD: Unircontenedores2026
+  MONGO_URI: mongodb://contenedores_admin:Unircontenedores2026@mongo:27017/taskmanager?authSource=admin
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kanban-config
+  namespace: unir-apps
+data:
+  PORT: "5000"
+  NODE_ENV: production
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+  namespace: unir-apps
+  labels:
+    app: mongo
+spec:
+  clusterIP: None
+  selector:
+    app: mongo
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+  namespace: unir-apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongo
+  template:
+    metadata:
+      labels:
+        app: mongo
+    spec:
+      containers:
+      - name: mongo
+        image: mongo:7
+        ports:
+        - containerPort: 27017
+        env:
+        - name: MONGO_INITDB_ROOT_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: kanban-secrets
+              key: MONGO_ROOT_USERNAME
+        - name: MONGO_INITDB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: kanban-secrets
+              key: MONGO_ROOT_PASSWORD
+        resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        volumeMounts:
+        - name: mongo-data
+          mountPath: /data/db
+      volumes:
+      - name: mongo-data
+        emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kanban-back
+  namespace: unir-apps
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: kanban-back
+  template:
+    metadata:
+      labels:
+        app: kanban-back
+        tier: api
+    spec:
+      containers:
+        - name: kanban-back
+          image: jlaython/task-manager-backend:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: kanban-config
+          env:
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: kanban-secrets
+                  key: MONGO_URI
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kanban-back
+  namespace: unir-apps
+spec:
+  type: ClusterIP
+  selector:
+    app: kanban-back
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kanban-front
+  namespace: unir-apps
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: kanban-front
+  template:
+    metadata:
+      labels:
+        app: kanban-front
+        tier: web
+    spec:
+      containers:
+        - name: kanban-front
+          image: jlaython/task-manager-frontend:1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kanban-front
+  namespace: unir-apps
+spec:
+  type: LoadBalancer
+  selector:
+    app: kanban-front
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
